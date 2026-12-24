@@ -1,4 +1,4 @@
-name: Sync Discord, GitHub and Linear
+name: Sync Discord, GitHub and the tracker
 
 on:
   schedule:
@@ -37,14 +37,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
       # GitHub's issue list lags a few seconds behind creation; without this the
-      # issues filed in the step above wait a full cycle before reaching Linear.
+      # issues filed in the step above wait a full cycle before reaching the tracker.
       - run: sleep 15
-      - run: node scripts/sync-followups-and-linear.mjs
+      - run: node scripts/sync-followups-and-tracker.mjs
         env:
           DISCORD_BOT_TOKEN: ${{ secrets.DISCORD_BOT_TOKEN }}
           DISCORD_FORUM_CHANNEL_ID: ${{ vars.DISCORD_FORUM_CHANNEL_ID }}
-          LINEAR_API_KEY: ${{ secrets.LINEAR_API_KEY }}
-          LINEAR_TEAM_ID: ${{ vars.LINEAR_TEAM_ID }}
-          LINEAR_LABEL_ID: ${{ vars.LINEAR_LABEL_ID }}
+          # Fine-grained token: Issues read and write on TRACKER_REPO only.
+          TRACKER_TOKEN: ${{ secrets.TRACKER_TOKEN }}
+          TRACKER_REPO: ${{ vars.TRACKER_REPO }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DRY_RUN: ${{ inputs.dry_run || 'false' }}
