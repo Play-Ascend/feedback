@@ -12,6 +12,9 @@ const TRACKER_REPO = env("TRACKER_REPO");
 const TRACKER_LABEL = "community-report";
 const DRY_RUN = process.env.DRY_RUN === "true";
 const LAST_RE = /<!-- discord-last:(\d+) -->/;
+// Left on an issue once it is filed. Issues filed before the move carry the Linear one.
+const FILED = "<!-- tracker-filed -->";
+const FILED_RE = /<!-- (?:tracker-filed|linear:[0-9a-f-]{36}) -->/;
 
 /** GitHub API with the token that can write issues in the tracker. The default token cannot. */
 const tracker = (path, init = {}) =>
@@ -48,10 +51,13 @@ let comments = 0, filed = 0, closed = 0;
 
 for (const issue of open) {
   let body = issue.body ?? "";
-  const postId = threadIdFrom(body);
+  // Anyone can write a thread marker into a public issue, so only trust one that
+  // points at a post in the reports forum. Other channels must never be copied here.
+  const markedId = threadIdFrom(body);
+  const post = markedId ? await discord(`/channels/${markedId}`).catch(() => null) : null;
+  const threadId = post?.parent_id === env("DISCORD_FORUM_CHANNEL_ID") ? markedId : null;
 
-  if (postId && offTopicTagId) {
-    const post = await discord(`/channels/${postId}`).catch(() => null);
+  if (threadId && offTopicTagId) {
     if (post?.applied_tags?.includes(offTopicTagId)) {
       if (!DRY_RUN) {
         await github(`/repos/${REPO}/issues/${issue.number}`, {
@@ -73,7 +79,6 @@ for (const issue of open) {
   }
 
   // 1. Follow-up replies from the Discord post (people only; the bots' own lines are skipped).
-  const threadId = threadIdFrom(body);
   const last = body.match(LAST_RE)?.[1];
   if (threadId && last) {
     const messages = await discord(`/channels/${threadId}/messages?after=${last}&limit=100`).catch(() => []);
@@ -98,7 +103,9 @@ for (const issue of open) {
 
   // 2. File in the tracker once.
   const trackerIssue = tracked.get(issue.number);
-  if (!trackerIssue) {
+  if (!trackerIssue && FILED_RE.test(body)) {
+    console.warn(`#${issue.number} was filed, but no ${TRACKER_LABEL} tracker issue names it. Not filing again.`);
+  } else if (!trackerIssue) {
     const isFeature = issue.labels.some((l) => l.name === "feature");
     const products = issue.labels.map((l) => l.name).filter((n) => !["discord", "triage", "bug", "feature"].includes(n));
     const description = [
@@ -112,7 +119,7 @@ for (const issue of open) {
     if (DRY_RUN) {
       console.log(`[dry run] would file #${issue.number} in the tracker`);
     } else {
-      const created = await tracker("/issues", {
+      await tracker("/issues", {
         method: "POST",
         body: JSON.stringify({
           title: issue.title,
@@ -121,8 +128,9 @@ for (const issue of open) {
           type: isFeature ? "Feature" : "Bug",
         }),
       });
+      body = `${body}\n${FILED}`;
       filed++;
-      console.log(`#${issue.number} -> tracker #${created.number}`);
+      console.log(`Filed #${issue.number}`);
     }
   }
 
@@ -142,7 +150,7 @@ for (const issue of open) {
     if (trackerIssue.state_reason === "duplicate") updated.state_reason = "duplicate";
     await notifyThread(updated, "closed").catch((e) => console.warn(`Closed #${issue.number}, Discord not told: ${e.message}`));
     closed++;
-    console.log(`Closed #${issue.number} (tracker #${trackerIssue.number}: ${trackerIssue.state_reason})`);
+    console.log(`Closed #${issue.number}`);
   }
 }
 console.log(`Done. ${comments} follow-up comment(s), ${filed} filed in the tracker, ${closed} closed.`);
